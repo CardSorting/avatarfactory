@@ -41,11 +41,23 @@ export function avatarReducer(state: AvatarState, action: AvatarAction): AvatarS
     case 'EDIT_FAILURE':
       return { ...state, loadingState: 'idle', error: action.payload };
 
+    case 'DELETE_AVATAR':
+      const remainingAvatars = state.avatars.filter(a => a.id !== action.payload);
+      return {
+        ...state,
+        avatars: remainingAvatars,
+        // If the selected avatar was deleted, deselect it
+        selectedAvatarId: state.selectedAvatarId === action.payload ? null : state.selectedAvatarId
+      };
+
     case 'DELETE_ALL':
       return { ...state, avatars: [], selectedAvatarId: null };
 
     case 'DISMISS_ERROR':
       return { ...state, error: null };
+
+    case 'LOAD_SUCCESS':
+      return { ...state, avatars: action.payload };
 
     default:
       return state;

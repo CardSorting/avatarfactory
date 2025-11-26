@@ -45,7 +45,7 @@ export class BiotechFactory extends TraitFactory {
   }
 }
 
-// Concrete Factory: Immersive Lighting (New)
+// Concrete Factory: Immersive Lighting (Updated)
 export class LightingFactory extends TraitFactory {
   category = TraitCategory.LIGHTING;
 
@@ -55,11 +55,27 @@ export class LightingFactory extends TraitFactory {
       this.createTrait('light-noir', 'Cyber Noir', 'Apply high-contrast noir lighting with deep shadows and harsh Venetian blind slat shadows', '🌑'),
       this.createTrait('light-volumetric', 'God Rays', 'Add volumetric god rays shining from behind the character creating a silhouette effect', '☀️'),
       this.createTrait('light-bio', 'Bioluminescence', 'Illuminate the scene solely with the soft blue glow of the character\'s own bioluminescent markings', '🔦'),
+      this.createTrait('light-prism', 'Prism Refraction', 'Overlay soft rainbow light leaks and prismatic glass distortions', '🌈'),
+      this.createTrait('light-golden', 'Golden Hour', 'Apply warm, golden hour sunlight hitting the face from the side', '🌅'),
     ];
   }
 }
 
-// Concrete Factory: Textures & Materials (New)
+// Concrete Factory: Camera & Lens (New)
+export class CameraFactory extends TraitFactory {
+  category = TraitCategory.CAMERA;
+
+  createTraits(): Trait[] {
+    return [
+      this.createTrait('cam-low', 'Hero Angle', 'Change the camera angle to a low angle looking up at the character to make them look dominant', '📐'),
+      this.createTrait('cam-fish', 'Fisheye Lens', 'Apply a distorted 180-degree fisheye lens effect for an edgy look', '🐟'),
+      this.createTrait('cam-bokeh', 'Macro Bokeh', 'Apply an extremely shallow depth of field, blurring everything except the eyes', '📷'),
+      this.createTrait('cam-drone', 'High Angle', 'Change the camera angle to a high-down angle looking slightly down at the character', '🚁'),
+    ];
+  }
+}
+
+// Concrete Factory: Textures & Materials
 export class TextureFactory extends TraitFactory {
   category = TraitCategory.TEXTURE;
 
@@ -73,7 +89,7 @@ export class TextureFactory extends TraitFactory {
   }
 }
 
-// Concrete Factory: Atmosphere (New)
+// Concrete Factory: Atmosphere
 export class AtmosphereFactory extends TraitFactory {
   category = TraitCategory.ATMOSPHERE;
 
@@ -120,10 +136,11 @@ export class TraitManager {
   constructor() {
     this.factories = [
       new BackgroundFactory(),
-      new LightingFactory(), // New
-      new TextureFactory(),  // New
+      new LightingFactory(),
+      new CameraFactory(), // Added Camera Factory
+      new TextureFactory(),
       new BiotechFactory(),
-      new AtmosphereFactory(), // New
+      new AtmosphereFactory(),
       new AccessoriesFactory(),
       new FXFactory(),
     ];

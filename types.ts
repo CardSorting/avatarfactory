@@ -23,6 +23,7 @@ export enum TraitCategory {
   STYLE = 'Art Style',
   // New Immersive Categories
   LIGHTING = 'Cinematic Lighting',
+  CAMERA = 'Camera & Lens',
   TEXTURE = 'Skin & Texture',
   ATMOSPHERE = 'Atmosphere'
 }
@@ -46,5 +47,7 @@ export type AvatarAction =
   | { type: 'EDIT_START' }
   | { type: 'EDIT_SUCCESS'; payload: Avatar }
   | { type: 'EDIT_FAILURE'; payload: string }
+  | { type: 'DELETE_AVATAR'; payload: string } // New: Delete single
   | { type: 'DELETE_ALL' }
-  | { type: 'DISMISS_ERROR' };
+  | { type: 'DISMISS_ERROR' }
+  | { type: 'LOAD_SUCCESS'; payload: Avatar[] }; // New action for async load

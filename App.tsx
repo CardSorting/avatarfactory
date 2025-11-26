@@ -86,6 +86,7 @@ const App: React.FC = () => {
                     selectedAvatarId={state.selectedAvatarId}
                     onSelect={handleCollectionSelect}
                     onDeleteAll={actions.deleteAll}
+                    onDeleteAvatar={actions.deleteAvatar}
                     onNavigateToEditor={() => setCurrentStep(3)}
                 />
             )}

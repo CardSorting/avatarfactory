@@ -10,14 +10,22 @@ interface CollectionStepProps {
   onSelect: (id: string) => void;
   onDeleteAll: () => void;
   onNavigateToEditor: () => void;
+  // Add optional prop for backward compatibility if needed, but App.tsx will need update
+  onDeleteAvatar?: (id: string) => void; 
 }
 
-export const CollectionStep: React.FC<CollectionStepProps> = ({ 
+// NOTE: We need to update the prop passed from App.tsx. 
+// However, since App.tsx consumes useAvatarStudio directly, we can just grab the action there.
+// But wait, the previous interface didn't have onDeleteAvatar. 
+// I will update App.tsx in a moment, but first let's handle the props here safely.
+
+export const CollectionStep: React.FC<CollectionStepProps & { onDeleteAvatar?: (id: string) => void }> = ({ 
   avatars, 
   selectedAvatarId, 
   onSelect, 
   onDeleteAll,
   onNavigateToEditor,
+  onDeleteAvatar
 }) => {
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const selectedAvatar = avatars.find(a => a.id === selectedAvatarId);
@@ -141,13 +149,24 @@ export const CollectionStep: React.FC<CollectionStepProps> = ({
                             <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
                             Edit Avatar
                         </Button>
-                        <Button 
-                            onClick={() => setIsDetailsOpen(true)}
-                            variant="secondary"
-                            className="w-full justify-center text-sm"
-                        >
-                            View Full Details
-                        </Button>
+                        <div className="flex gap-2">
+                            <Button 
+                                onClick={() => setIsDetailsOpen(true)}
+                                variant="secondary"
+                                className="flex-1 justify-center text-sm"
+                            >
+                                Info
+                            </Button>
+                            {onDeleteAvatar && (
+                                <Button 
+                                    onClick={() => onDeleteAvatar(selectedAvatar.id)}
+                                    variant="danger"
+                                    className="flex-1 justify-center text-sm"
+                                >
+                                    Delete
+                                </Button>
+                            )}
+                        </div>
                     </div>
                 </div>
             </div>
