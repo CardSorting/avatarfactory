@@ -82,8 +82,15 @@ type TabType = 'traits' | 'text';
 export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }) => {
   const [mode, setMode] = useState<EditorMode>('instant');
   const [activeTab, setActiveTab] = useState<TabType>('traits');
+  
+  // Instant mode state
   const [editPrompt, setEditPrompt] = useState('');
+
+  // Batch text mode state
+  const [textInput, setTextInput] = useState('');
   const [bulkText, setBulkText] = useState('');
+  const [isBulkPasteMode, setIsBulkPasteMode] = useState(false);
+
   const [activeTraitId, setActiveTraitId] = useState<string | null>(null);
   const [isRandomizing, setIsRandomizing] = useState(false);
   
@@ -114,11 +121,18 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
     }
   }, [actions, editPrompt, mode]);
 
+  const handleSingleTextSubmit = useCallback(() => {
+      if (!textInput.trim()) return;
+      actions.addTextToQueue(textInput);
+      setTextInput('');
+  }, [textInput, actions]);
+
   const handleBulkTextSubmit = useCallback(() => {
       if (!bulkText.trim()) return;
       const lines = bulkText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
       lines.forEach(line => actions.addTextToQueue(line));
       setBulkText('');
+      setIsBulkPasteMode(false); // Switch back to single mode after bulk add
   }, [bulkText, actions]);
 
   const handleTraitClick = useCallback(async (trait: Trait) => {
@@ -278,6 +292,7 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
         {mode === 'batch' && (
            <div className={`mb-8 p-5 rounded-xl border transition-all animate-scale-in flex flex-col gap-4 ${state.queue.length > 0 ? 'bg-indigo-900/10 border-indigo-500/30' : 'bg-slate-800/30 border-slate-700/30 border-dashed'}`}>
              
+             {/* HEADER AND CLEAR BUTTON */}
              <div className="flex items-center justify-between border-b border-slate-700/30 pb-2">
                <div className="flex items-center gap-2">
                    <span className="text-xs font-bold text-indigo-300 uppercase tracking-wider">Variations Queue</span>
@@ -287,7 +302,29 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
                    <button onClick={actions.clearQueue} className="text-xs text-red-400 hover:text-red-300 transition-colors">Clear All</button>
                )}
              </div>
+
+             {/* GLOBAL PROGRESS BAR */}
+             {isBatching && state.batchProgress && (
+               <div className="w-full space-y-1.5 bg-slate-900/50 p-3 rounded-lg border border-indigo-500/20 shadow-inner">
+                 <div className="flex justify-between text-[10px] uppercase font-bold text-indigo-300 tracking-wider">
+                    <span>Batch Progress</span>
+                    <span>{Math.round((state.batchProgress.current / state.batchProgress.total) * 100)}%</span>
+                 </div>
+                 <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <div 
+                      className="h-full bg-gradient-to-r from-indigo-600 to-purple-500 transition-all duration-500 ease-out relative"
+                      style={{ width: `${(state.batchProgress.current / state.batchProgress.total) * 100}%` }}
+                    >
+                      <div className="absolute inset-0 bg-white/20 animate-[shimmer_1s_infinite] w-full h-full"></div>
+                    </div>
+                 </div>
+                 <p className="text-[10px] text-slate-500 text-center pt-1">
+                    Processing {state.batchProgress.current} of {state.batchProgress.total} variations...
+                 </p>
+               </div>
+             )}
              
+             {/* QUEUE LIST */}
              {state.queue.length === 0 ? (
                <div className="text-center py-6 text-slate-500 text-sm">
                  <span className="block mb-2 text-2xl opacity-50 grayscale">🎨</span>
@@ -297,50 +334,77 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
              ) : (
                <div className="grid grid-cols-1 gap-2 relative max-h-[300px] overflow-y-auto custom-scrollbar pr-1">
                    {state.queue.map((item, idx) => {
-                     const isProcessing = isBatching && state.batchProgress?.current === idx + 1;
-                     const isCompleted = isBatching && state.batchProgress && state.batchProgress.current > idx + 1;
-                     
+                     const currentStep = state.batchProgress?.current || 0;
+                     const hasError = !!state.error;
+
+                     // Determine Status
+                     let status: 'pending' | 'processing' | 'success' | 'failure' = 'pending';
+                     if (state.batchProgress) {
+                        if (idx + 1 < currentStep) status = 'success';
+                        else if (idx + 1 === currentStep) {
+                            status = hasError ? 'failure' : 'processing';
+                        }
+                     }
+
                      return (
                        <div 
                          key={item.id} 
-                         className={`flex items-center gap-3 bg-slate-900 text-slate-300 text-sm p-3 rounded-lg border shadow-sm animate-pop-in group transition-colors 
-                           ${isProcessing ? 'border-indigo-500 ring-1 ring-indigo-500/50 bg-indigo-900/20' : 'border-slate-700'}
-                           ${isCompleted ? 'border-green-800 opacity-70' : ''}
+                         className={`flex items-center gap-3 bg-slate-900 text-slate-300 text-sm p-3 rounded-lg border shadow-sm animate-pop-in group transition-all duration-300 relative overflow-hidden
+                           ${status === 'processing' ? 'border-indigo-500 ring-1 ring-indigo-500/50 bg-indigo-900/40 shadow-[0_0_15px_rgba(99,102,241,0.2)]' : ''}
+                           ${status === 'success' ? 'border-emerald-700 bg-emerald-900/10 opacity-75' : ''}
+                           ${status === 'failure' ? 'border-red-500 bg-red-900/20' : ''}
+                           ${status === 'pending' ? 'border-slate-700' : ''}
                          `}
                        >
+                         {/* Animated background bar for processing state */}
+                         {status === 'processing' && (
+                            <div className="absolute bottom-0 left-0 h-0.5 bg-indigo-500 animate-[load_2s_ease-in-out_infinite] w-full"></div>
+                         )}
+
                          {/* Status Indicator */}
-                         <span className={`flex items-center justify-center w-5 h-5 rounded-full text-xs font-mono border z-10 shrink-0 transition-colors
-                             ${isProcessing ? 'bg-indigo-600 border-indigo-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-500'}
-                             ${isCompleted ? 'bg-green-700 border-green-600 text-green-100' : ''}
+                         <span className={`flex items-center justify-center w-6 h-6 rounded-full text-xs font-mono border z-10 shrink-0 transition-all duration-300
+                             ${status === 'processing' ? 'bg-indigo-600 border-indigo-500 text-white scale-110 shadow-lg shadow-indigo-500/50' : ''}
+                             ${status === 'success' ? 'bg-emerald-600 border-emerald-500 text-white' : ''}
+                             ${status === 'failure' ? 'bg-red-600 border-red-500 text-white' : ''}
+                             ${status === 'pending' ? 'bg-slate-800 border-slate-700 text-slate-500' : ''}
                            `}>
-                             {isProcessing ? (
-                               <svg className="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                             {status === 'processing' ? (
+                               <svg className="animate-spin h-3.5 w-3.5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                                </svg>
-                             ) : isCompleted ? (
-                                '✓'
+                             ) : status === 'success' ? (
+                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" /></svg>
+                             ) : status === 'failure' ? (
+                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" /></svg>
                              ) : (
                                 idx + 1
                              )}
                          </span>
 
                          {/* Icon / Content */}
-                         <span className="text-lg w-6 text-center">{item.icon}</span>
+                         <span className="text-xl w-8 text-center">{item.icon}</span>
                          <div className="flex-1 min-w-0">
-                           <p className={`font-medium truncate ${isProcessing ? 'text-indigo-300' : 'text-indigo-100'}`}>
+                           <p className={`font-medium truncate transition-colors
+                             ${status === 'processing' ? 'text-indigo-300 font-bold' : ''}
+                             ${status === 'success' ? 'text-emerald-400' : ''}
+                             ${status === 'failure' ? 'text-red-400' : 'text-slate-200'}
+                           `}>
                              {item.label}
                            </p>
                            {item.type === 'text' && (
                              <p className="text-[10px] text-slate-500 truncate">{item.prompt}</p>
                            )}
+                           {status === 'processing' && <p className="text-[10px] text-indigo-400 animate-pulse font-semibold">Generating variation...</p>}
+                           {status === 'failure' && <p className="text-[10px] text-red-400">Failed to generate</p>}
+                           {status === 'success' && <p className="text-[10px] text-emerald-500/70">Complete</p>}
                          </div>
 
-                         {/* Actions */}
+                         {/* Actions (Only visible when pending) */}
                          {!isBatching && (
                            <button 
                              onClick={() => actions.removeQueueItem(item.id)}
-                             className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 transition-all p-1"
+                             className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 transition-all p-2 rounded-lg hover:bg-slate-800"
                              title="Remove step"
                            >
                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
@@ -400,30 +464,76 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
                     <div className="animate-fade-in space-y-4">
                         <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-700/50">
                             <label className="block text-xs font-bold uppercase text-slate-500 mb-2">
-                                {mode === 'batch' ? 'Add Bulk Instructions' : 'Enter Instruction'}
+                                {mode === 'batch' ? 'Add Custom Instructions' : 'Enter Instruction'}
                             </label>
                             
                             {mode === 'batch' ? (
-                                <>
-                                    <textarea
-                                        value={bulkText}
-                                        onChange={(e) => setBulkText(e.target.value)}
-                                        placeholder={`Enter multiple instructions, one per line.\nExample:\nMake it blue\nAdd sunglasses\nChange background to mars`}
-                                        className="w-full h-32 bg-slate-800 border border-slate-700 rounded-lg p-3 text-sm focus:ring-2 focus:ring-indigo-500 outline-none resize-none mb-3 placeholder-slate-600"
-                                        disabled={isLoading}
-                                    />
-                                    <Button 
-                                        onClick={handleBulkTextSubmit}
-                                        disabled={!bulkText.trim() || isLoading}
-                                        className="w-full"
-                                        variant="secondary"
-                                    >
-                                        Add All to Queue
-                                    </Button>
-                                    <p className="text-[10px] text-slate-500 mt-2 text-center">
-                                        Each line will create a separate variation of the original image.
-                                    </p>
-                                </>
+                                isBulkPasteMode ? (
+                                    <>
+                                        <textarea
+                                            value={bulkText}
+                                            onChange={(e) => setBulkText(e.target.value)}
+                                            placeholder={`Enter multiple instructions, one per line.\nExample:\nMake it blue\nAdd sunglasses\nChange background to mars`}
+                                            className="w-full h-32 bg-slate-800 border border-slate-700 rounded-lg p-3 text-sm focus:ring-2 focus:ring-indigo-500 outline-none resize-none mb-3 placeholder-slate-600"
+                                            disabled={isLoading}
+                                        />
+                                        <div className="flex flex-col gap-2">
+                                            <Button 
+                                                onClick={handleBulkTextSubmit}
+                                                disabled={!bulkText.trim() || isLoading}
+                                                className="w-full"
+                                                variant="secondary"
+                                            >
+                                                Add All to Queue
+                                            </Button>
+                                            <button 
+                                                onClick={() => setIsBulkPasteMode(false)}
+                                                className="text-xs text-slate-500 hover:text-indigo-400 underline transition-colors"
+                                            >
+                                                Back to single entry
+                                            </button>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <div className="flex gap-2 mb-3">
+                                            <input
+                                                type="text"
+                                                value={textInput}
+                                                onChange={(e) => setTextInput(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter') {
+                                                        e.preventDefault();
+                                                        handleSingleTextSubmit();
+                                                    }
+                                                }}
+                                                placeholder="e.g., Change hair to neon green"
+                                                className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all placeholder-slate-600 disabled:opacity-50"
+                                                disabled={isLoading}
+                                                autoFocus
+                                            />
+                                            <button
+                                                onClick={handleSingleTextSubmit}
+                                                disabled={!textInput.trim() || isLoading}
+                                                className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg px-3 flex items-center justify-center transition-colors"
+                                                title="Add to queue"
+                                            >
+                                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
+                                            </button>
+                                        </div>
+                                        <p className="text-[10px] text-slate-500 text-center mb-4">
+                                            Press <span className="font-mono bg-slate-800 px-1 rounded text-slate-400">Enter</span> to add. Each item creates a unique variation.
+                                        </p>
+                                        <div className="text-center pt-2 border-t border-slate-700/50">
+                                            <button 
+                                                onClick={() => setIsBulkPasteMode(true)}
+                                                className="text-xs text-indigo-400 hover:text-indigo-300 underline flex items-center justify-center gap-1 mx-auto transition-colors"
+                                            >
+                                                <span>📋</span> Have a list? Switch to bulk paste
+                                            </button>
+                                        </div>
+                                    </>
+                                )
                             ) : (
                                 <div className="text-center py-8 text-slate-500">
                                     <p className="mb-2">Switch to "Batch Variations" mode above to enter multiple custom text instructions.</p>
