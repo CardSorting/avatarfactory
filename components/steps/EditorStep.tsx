@@ -1,12 +1,12 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Avatar, AvatarState, Trait } from '../../types';
+import { Avatar, AvatarState, Trait, QueueItem } from '../../types';
 import { Button } from '../Button';
 import { TraitSelector } from '../TraitSelector';
 import { TRAITS } from '../../constants';
 
 // Internal component for optimized image rendering with double-buffering
-const ImagePreview: React.FC<{ src: string; alt: string; isLoading: boolean }> = ({ src, alt, isLoading }) => {
+const ImagePreview: React.FC<{ src: string; alt: string; isLoading: boolean; loadingMessage?: string }> = ({ src, alt, isLoading, loadingMessage }) => {
   const [displaySrc, setDisplaySrc] = useState(src);
   const [previousSrc, setPreviousSrc] = useState<string | null>(null);
   const [isTransitioning, setIsTransitioning] = useState(false);
@@ -63,7 +63,7 @@ const ImagePreview: React.FC<{ src: string; alt: string; isLoading: boolean }> =
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
             </svg>
-            <span className="text-indigo-200 font-bold text-xs uppercase tracking-widest">Processing</span>
+            <span className="text-indigo-200 font-bold text-xs uppercase tracking-widest">{loadingMessage || 'Processing'}</span>
         </div>
       </div>
     </div>
@@ -76,37 +76,87 @@ interface EditorStepProps {
   actions: any;
 }
 
+type EditorMode = 'instant' | 'batch';
+type TabType = 'traits' | 'text';
+
 export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }) => {
+  const [mode, setMode] = useState<EditorMode>('instant');
+  const [activeTab, setActiveTab] = useState<TabType>('traits');
   const [editPrompt, setEditPrompt] = useState('');
+  const [bulkText, setBulkText] = useState('');
   const [activeTraitId, setActiveTraitId] = useState<string | null>(null);
   const [isRandomizing, setIsRandomizing] = useState(false);
+  
+  // Ref for auto-scrolling the queue
+  const queueEndRef = useRef<HTMLDivElement>(null);
+
+  // Switch mode automatically if batch is running
+  useEffect(() => {
+    if (state.loadingState === 'batching') {
+      setMode('batch');
+    }
+  }, [state.loadingState]);
+
+  // Auto-scroll queue when items added
+  useEffect(() => {
+    if (state.queue.length > 0) {
+      queueEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [state.queue.length]);
 
   const handleManualEditSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault();
     if (!editPrompt.trim()) return;
-    actions.edit(editPrompt);
-    setEditPrompt('');
-  }, [actions, editPrompt]);
+    
+    if (mode === 'instant') {
+        actions.edit(editPrompt);
+        setEditPrompt('');
+    }
+  }, [actions, editPrompt, mode]);
+
+  const handleBulkTextSubmit = useCallback(() => {
+      if (!bulkText.trim()) return;
+      const lines = bulkText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+      lines.forEach(line => actions.addTextToQueue(line));
+      setBulkText('');
+  }, [bulkText, actions]);
 
   const handleTraitClick = useCallback(async (trait: Trait) => {
+    if (mode === 'instant') {
       setActiveTraitId(trait.id);
       await actions.edit(trait.promptSuffix);
       setActiveTraitId(null);
-  }, [actions]);
+    } else {
+      actions.addTraitToQueue(trait);
+    }
+  }, [actions, mode]);
 
   const handleRandomize = useCallback(async () => {
     if (state.loadingState !== 'idle') return;
-    setIsRandomizing(true);
     
-    // Shuffle and pick 2-3 traits for a fun combo
+    // Shuffle and pick 2-3 traits
     const shuffled = [...TRAITS].sort(() => 0.5 - Math.random());
-    const count = Math.floor(Math.random() * 2) + 2; // 2 or 3
+    const count = Math.floor(Math.random() * 2) + 2; 
     const selected = shuffled.slice(0, count);
-    const prompt = selected.map(t => t.promptSuffix).join('. ');
-    
-    await actions.edit(prompt);
-    setIsRandomizing(false);
-  }, [state.loadingState, actions]);
+
+    if (mode === 'instant') {
+      setIsRandomizing(true);
+      const prompt = selected.map(t => t.promptSuffix).join('. ');
+      await actions.edit(prompt);
+      setIsRandomizing(false);
+    } else {
+      // In sequence mode, randomize adds to the queue
+      const queueItems: QueueItem[] = selected.map(t => ({
+          id: crypto.randomUUID(),
+          type: 'trait',
+          label: t.name,
+          prompt: t.promptSuffix,
+          icon: t.icon,
+          traitId: t.id
+      }));
+      actions.setQueue([...state.queue, ...queueItems]);
+    }
+  }, [state.loadingState, state.queue, actions, mode]);
 
   const downloadAvatar = useCallback(() => {
     const link = document.createElement('a');
@@ -117,6 +167,9 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
     document.body.removeChild(link);
   }, [avatar.imageData, avatar.id]);
 
+  const isLoading = state.loadingState !== 'idle';
+  const isBatching = state.loadingState === 'batching';
+
   return (
     <div className="flex flex-col lg:flex-row gap-8 w-full animate-fade-in">
       {/* Left Column: Visualizer */}
@@ -126,7 +179,8 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
              <ImagePreview 
                 src={avatar.imageData} 
                 alt={avatar.prompt} 
-                isLoading={state.loadingState === 'editing'}
+                isLoading={isLoading}
+                loadingMessage={isBatching ? `Processing Variation ${state.batchProgress?.current} of ${state.batchProgress?.total}` : undefined}
              />
             
             {/* Download Button */}
@@ -141,69 +195,246 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
             </div>
             
             <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent p-4 z-20 pointer-events-none">
+              <div className="flex items-center gap-2 mb-1">
+                 {mode === 'batch' && (
+                   <span className="text-[10px] font-mono text-emerald-400 bg-emerald-900/30 border border-emerald-500/30 px-1.5 rounded uppercase">Variations Mode</span>
+                 )}
+                 {avatar.parentId && (
+                   <span className="text-[10px] font-mono text-slate-400 bg-slate-800/50 px-1.5 rounded uppercase">Evolved</span>
+                 )}
+              </div>
               <p className="text-white/90 text-sm font-medium line-clamp-2 drop-shadow-md">{avatar.prompt}</p>
             </div>
           </div>
           
-          {/* Manual Prompt Input */}
-          <div className="bg-slate-800/40 border border-slate-700/50 rounded-xl p-4 backdrop-blur-sm">
-             <form onSubmit={handleManualEditSubmit} className="flex gap-2">
-                <input
-                  type="text"
-                  value={editPrompt}
-                  onChange={(e) => setEditPrompt(e.target.value)}
-                  placeholder="Custom instruction (e.g., 'Make it cybernetic')"
-                  className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all placeholder-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
-                  disabled={state.loadingState !== 'idle'}
-                />
-                <Button 
-                  type="submit" 
-                  isLoading={state.loadingState === 'editing' && !activeTraitId && !isRandomizing}
-                  disabled={!editPrompt.trim()}
-                  variant="secondary"
-                  className="whitespace-nowrap"
-                >
-                  Apply
-                </Button>
-              </form>
-          </div>
+          {/* Instant Mode Manual Input */}
+          {mode === 'instant' && (
+            <div className="bg-slate-800/40 border border-slate-700/50 rounded-xl p-4 backdrop-blur-sm animate-fade-in">
+               <form onSubmit={handleManualEditSubmit} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={editPrompt}
+                    onChange={(e) => setEditPrompt(e.target.value)}
+                    placeholder="Custom instruction (e.g., 'Make it cybernetic')"
+                    className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-all placeholder-slate-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                    disabled={isLoading}
+                  />
+                  <Button 
+                    type="submit" 
+                    isLoading={state.loadingState === 'editing' && !activeTraitId && !isRandomizing}
+                    disabled={!editPrompt.trim()}
+                    variant="secondary"
+                    className="whitespace-nowrap"
+                  >
+                    Apply
+                  </Button>
+                </form>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Right Column: Controls */}
-      <div className="flex-1 bg-slate-800/40 rounded-2xl border border-slate-700/50 backdrop-blur-sm p-6 lg:max-h-[800px] lg:overflow-y-auto custom-scrollbar">
-        <div className="mb-6 pb-4 border-b border-slate-700/50 flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-bold text-slate-100">Instant Editor</h3>
-              <p className="text-xs text-slate-500">Click a trait to apply it immediately.</p>
+      <div className="flex-1 bg-slate-800/40 rounded-2xl border border-slate-700/50 backdrop-blur-sm p-6 lg:max-h-[800px] lg:overflow-y-auto custom-scrollbar flex flex-col">
+        
+        {/* Mode Switcher Header */}
+        <div className="mb-6 pb-4 border-b border-slate-700/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex bg-slate-900 p-1 rounded-lg border border-slate-700 w-fit">
+               <button 
+                  onClick={() => setMode('instant')}
+                  disabled={isBatching}
+                  className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${mode === 'instant' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}
+               >
+                  Instant Edit
+               </button>
+               <button 
+                  onClick={() => setMode('batch')}
+                  disabled={isBatching}
+                  className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${mode === 'batch' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}
+               >
+                  Batch Variations
+               </button>
             </div>
+            
             <button 
               onClick={handleRandomize}
-              disabled={state.loadingState !== 'idle'}
-              className="text-xs bg-gradient-to-r from-purple-500 to-indigo-500 hover:from-purple-400 hover:to-indigo-400 text-white px-3 py-1.5 rounded-lg flex items-center gap-1 transition-all shadow-lg shadow-indigo-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={isLoading}
+              className="text-xs bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-200 px-3 py-1.5 rounded-lg flex items-center justify-center gap-2 transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isRandomizing ? (
                  <>
-                   <svg className="animate-spin h-3 w-3 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                   </svg>
+                   <svg className="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
                    <span>Thinking...</span>
                  </>
               ) : (
                 <>
-                  <span>🎲</span> Surprise Me
+                  <span>🎲</span> {mode === 'instant' ? 'Surprise Me' : 'Add Random'}
                 </>
               )}
             </button>
         </div>
 
-        <TraitSelector 
-            onTraitClick={handleTraitClick}
-            disabled={state.loadingState !== 'idle'} 
-            selectedTraits={[]} 
-            loadingTraitId={activeTraitId}
-        />
+        {/* Sequence Queue UI (Only in Batch Mode) */}
+        {mode === 'batch' && (
+           <div className={`mb-8 p-5 rounded-xl border transition-all animate-scale-in flex flex-col gap-4 ${state.queue.length > 0 ? 'bg-indigo-900/10 border-indigo-500/30' : 'bg-slate-800/30 border-slate-700/30 border-dashed'}`}>
+             
+             <div className="flex items-center justify-between border-b border-slate-700/30 pb-2">
+               <div className="flex items-center gap-2">
+                   <span className="text-xs font-bold text-indigo-300 uppercase tracking-wider">Variations Queue</span>
+                   <span className="bg-indigo-500/20 text-indigo-300 text-[10px] px-1.5 py-0.5 rounded-full font-mono">{state.queue.length}</span>
+               </div>
+               {state.queue.length > 0 && !isBatching && (
+                   <button onClick={actions.clearQueue} className="text-xs text-red-400 hover:text-red-300 transition-colors">Clear All</button>
+               )}
+             </div>
+             
+             {state.queue.length === 0 ? (
+               <div className="text-center py-6 text-slate-500 text-sm">
+                 <span className="block mb-2 text-2xl opacity-50 grayscale">🎨</span>
+                 Queue edits to generate separate variations.<br/>
+                 <span className="text-xs opacity-70">Each item creates a new image from the original.</span>
+               </div>
+             ) : (
+               <div className="grid grid-cols-1 gap-2 relative max-h-[300px] overflow-y-auto custom-scrollbar pr-1">
+                   {state.queue.map((item, idx) => {
+                     const isProcessing = isBatching && state.batchProgress?.current === idx + 1;
+                     const isCompleted = isBatching && state.batchProgress && state.batchProgress.current > idx + 1;
+                     
+                     return (
+                       <div 
+                         key={item.id} 
+                         className={`flex items-center gap-3 bg-slate-900 text-slate-300 text-sm p-3 rounded-lg border shadow-sm animate-pop-in group transition-colors 
+                           ${isProcessing ? 'border-indigo-500 ring-1 ring-indigo-500/50 bg-indigo-900/20' : 'border-slate-700'}
+                           ${isCompleted ? 'border-green-800 opacity-70' : ''}
+                         `}
+                       >
+                         {/* Status Indicator */}
+                         <span className={`flex items-center justify-center w-5 h-5 rounded-full text-xs font-mono border z-10 shrink-0 transition-colors
+                             ${isProcessing ? 'bg-indigo-600 border-indigo-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-500'}
+                             ${isCompleted ? 'bg-green-700 border-green-600 text-green-100' : ''}
+                           `}>
+                             {isProcessing ? (
+                               <svg className="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                               </svg>
+                             ) : isCompleted ? (
+                                '✓'
+                             ) : (
+                                idx + 1
+                             )}
+                         </span>
+
+                         {/* Icon / Content */}
+                         <span className="text-lg w-6 text-center">{item.icon}</span>
+                         <div className="flex-1 min-w-0">
+                           <p className={`font-medium truncate ${isProcessing ? 'text-indigo-300' : 'text-indigo-100'}`}>
+                             {item.label}
+                           </p>
+                           {item.type === 'text' && (
+                             <p className="text-[10px] text-slate-500 truncate">{item.prompt}</p>
+                           )}
+                         </div>
+
+                         {/* Actions */}
+                         {!isBatching && (
+                           <button 
+                             onClick={() => actions.removeQueueItem(item.id)}
+                             className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 transition-all p-1"
+                             title="Remove step"
+                           >
+                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                           </button>
+                         )}
+                       </div>
+                     );
+                   })}
+                   <div ref={queueEndRef} />
+               </div>
+             )}
+
+             <Button 
+               onClick={actions.runBatch}
+               className="w-full"
+               isLoading={isBatching}
+               disabled={state.queue.length === 0}
+               variant="primary"
+             >
+               {isBatching ? 'Forging Variations...' : `Create ${state.queue.length} Variations`}
+             </Button>
+           </div>
+        )}
+
+        {/* Tools Tabs */}
+        <div>
+            <div className="flex border-b border-slate-700 mb-4">
+                <button
+                    onClick={() => setActiveTab('traits')}
+                    className={`flex-1 pb-3 text-sm font-medium transition-colors border-b-2 
+                        ${activeTab === 'traits' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-500 hover:text-slate-300'}
+                    `}
+                >
+                    Visual Traits
+                </button>
+                <button
+                    onClick={() => setActiveTab('text')}
+                    className={`flex-1 pb-3 text-sm font-medium transition-colors border-b-2
+                        ${activeTab === 'text' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-500 hover:text-slate-300'}
+                    `}
+                >
+                    Custom Instructions
+                </button>
+            </div>
+
+            <div className="min-h-[300px]">
+                {activeTab === 'traits' && (
+                    <TraitSelector 
+                        onTraitClick={handleTraitClick}
+                        disabled={isLoading} 
+                        selectedTraitIds={mode === 'batch' ? state.queue.map(i => i.traitId || '').filter(Boolean) : []} 
+                        loadingTraitId={activeTraitId}
+                    />
+                )}
+
+                {activeTab === 'text' && (
+                    <div className="animate-fade-in space-y-4">
+                        <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-700/50">
+                            <label className="block text-xs font-bold uppercase text-slate-500 mb-2">
+                                {mode === 'batch' ? 'Add Bulk Instructions' : 'Enter Instruction'}
+                            </label>
+                            
+                            {mode === 'batch' ? (
+                                <>
+                                    <textarea
+                                        value={bulkText}
+                                        onChange={(e) => setBulkText(e.target.value)}
+                                        placeholder={`Enter multiple instructions, one per line.\nExample:\nMake it blue\nAdd sunglasses\nChange background to mars`}
+                                        className="w-full h-32 bg-slate-800 border border-slate-700 rounded-lg p-3 text-sm focus:ring-2 focus:ring-indigo-500 outline-none resize-none mb-3 placeholder-slate-600"
+                                        disabled={isLoading}
+                                    />
+                                    <Button 
+                                        onClick={handleBulkTextSubmit}
+                                        disabled={!bulkText.trim() || isLoading}
+                                        className="w-full"
+                                        variant="secondary"
+                                    >
+                                        Add All to Queue
+                                    </Button>
+                                    <p className="text-[10px] text-slate-500 mt-2 text-center">
+                                        Each line will create a separate variation of the original image.
+                                    </p>
+                                </>
+                            ) : (
+                                <div className="text-center py-8 text-slate-500">
+                                    <p className="mb-2">Switch to "Batch Variations" mode above to enter multiple custom text instructions.</p>
+                                    <p className="text-xs">In Instant Edit mode, use the input box under the image.</p>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </div>
+        </div>
       </div>
     </div>
   );

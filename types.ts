@@ -15,6 +15,17 @@ export interface Trait {
   icon: string;
 }
 
+export type QueueItemType = 'trait' | 'text';
+
+export interface QueueItem {
+  id: string; // Unique instance ID in the queue
+  type: QueueItemType;
+  label: string; // Display name
+  prompt: string; // The instruction to send to API
+  icon?: string;
+  traitId?: string; // Reference to original trait ID if applicable
+}
+
 export enum TraitCategory {
   BACKGROUND = 'Background',
   EYES = 'Eyes & Face',
@@ -28,7 +39,12 @@ export enum TraitCategory {
   ATMOSPHERE = 'Atmosphere'
 }
 
-export type LoadingState = 'idle' | 'generating' | 'editing' | 'error';
+export type LoadingState = 'idle' | 'generating' | 'editing' | 'batching' | 'error';
+
+export interface BatchProgress {
+  current: number;
+  total: number;
+}
 
 // Centralized State Shape
 export interface AvatarState {
@@ -36,6 +52,8 @@ export interface AvatarState {
   selectedAvatarId: string | null;
   loadingState: LoadingState;
   error: string | null;
+  queue: QueueItem[];
+  batchProgress: BatchProgress | null;
 }
 
 // Action Types for Reducer
@@ -47,7 +65,16 @@ export type AvatarAction =
   | { type: 'EDIT_START' }
   | { type: 'EDIT_SUCCESS'; payload: Avatar }
   | { type: 'EDIT_FAILURE'; payload: string }
-  | { type: 'DELETE_AVATAR'; payload: string } // New: Delete single
+  | { type: 'DELETE_AVATAR'; payload: string }
   | { type: 'DELETE_ALL' }
   | { type: 'DISMISS_ERROR' }
-  | { type: 'LOAD_SUCCESS'; payload: Avatar[] }; // New action for async load
+  | { type: 'LOAD_SUCCESS'; payload: Avatar[] }
+  // Queue & Batch Actions
+  | { type: 'ADD_QUEUE_ITEM'; payload: QueueItem }
+  | { type: 'REMOVE_QUEUE_ITEM'; payload: string } // payload is queue item id
+  | { type: 'SET_QUEUE'; payload: QueueItem[] }
+  | { type: 'CLEAR_QUEUE' }
+  | { type: 'BATCH_START'; payload: number } // payload = total items
+  | { type: 'BATCH_PROGRESS'; payload: number } // payload = current index
+  | { type: 'BATCH_ITEM_SUCCESS'; payload: Avatar }
+  | { type: 'BATCH_COMPLETE' };

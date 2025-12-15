@@ -6,19 +6,17 @@ import { TRAITS } from '../constants';
 interface TraitSelectorProps {
   onTraitClick: (trait: Trait) => void;
   disabled?: boolean;
-  selectedTraits?: string[]; // IDs of traits currently active (e.g. in queue)
+  selectedTraitIds?: string[]; // IDs of traits currently active in queue or selected
   loadingTraitId?: string | null; // ID of the trait currently being processed
 }
 
 export const TraitSelector: React.FC<TraitSelectorProps> = ({ 
   onTraitClick, 
   disabled,
-  selectedTraits = [],
+  selectedTraitIds = [],
   loadingTraitId = null,
 }) => {
-  // Dynamically extract unique categories from the generated traits list
-  // ensuring the order matches the definition in TraitFactories if possible, 
-  // or we can rely on the order they appear in the array.
+  // Dynamically extract unique categories
   const categories = Array.from(new Set(TRAITS.map(t => t.category)));
 
   return (
@@ -37,13 +35,13 @@ export const TraitSelector: React.FC<TraitSelectorProps> = ({
             
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {categoryTraits.map((trait) => {
-                const isSelected = selectedTraits.includes(trait.id);
+                const isSelected = selectedTraitIds.includes(trait.id);
                 const isLoading = loadingTraitId === trait.id;
                 
-                // Active style indicates it's selected in the queue
+                // Active style indicates it's selected/in queue
                 let baseStyle = "bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700 hover:border-slate-600";
                 if (isSelected) {
-                  baseStyle = "bg-indigo-600 border-indigo-500 text-white ring-2 ring-indigo-500/50";
+                  baseStyle = "bg-indigo-900/50 border-indigo-500/50 text-indigo-100 ring-1 ring-indigo-500/30";
                 }
                 
                 // Loading override
@@ -74,7 +72,10 @@ export const TraitSelector: React.FC<TraitSelectorProps> = ({
                     </div>
                     
                     {isSelected && !isLoading && (
-                      <span className="absolute top-1 right-1 w-2 h-2 bg-white rounded-full animate-pulse"></span>
+                      <span className="absolute top-1 right-1 flex h-2 w-2">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-indigo-500"></span>
+                      </span>
                     )}
                   </button>
                 );

@@ -1,6 +1,6 @@
 
 import React from 'react';
-import { Avatar, AvatarState } from '../../types';
+import { Avatar, AvatarState, Trait, QueueItem } from '../../types';
 import { Button } from '../Button';
 import { TraitSelector } from '../TraitSelector';
 import { TRAITS } from '../../constants';
@@ -18,7 +18,27 @@ export const SequencerStep: React.FC<SequencerStepProps> = ({ avatar, state, act
     const shuffled = [...TRAITS].sort(() => 0.5 - Math.random());
     const count = Math.floor(Math.random() * 3) + 3; // 3, 4, or 5
     const selected = shuffled.slice(0, count);
-    actions.setQueue(selected);
+    
+    // Map selected traits to QueueItems
+    const queueItems: QueueItem[] = selected.map(t => ({
+      id: crypto.randomUUID(),
+      type: 'trait',
+      label: t.name,
+      prompt: t.promptSuffix,
+      icon: t.icon,
+      traitId: t.id
+    }));
+
+    actions.setQueue(queueItems);
+  };
+
+  const handleTraitClick = (trait: Trait) => {
+    const existing = state.queue.find(q => q.traitId === trait.id);
+    if (existing) {
+      actions.removeQueueItem(existing.id);
+    } else {
+      actions.addTraitToQueue(trait);
+    }
   };
 
   return (
@@ -135,11 +155,11 @@ export const SequencerStep: React.FC<SequencerStepProps> = ({ avatar, state, act
                       </span>
                       <span className="text-lg">{t.icon}</span>
                       <span className={`font-medium flex-1 ${isProcessing ? 'text-indigo-300' : 'text-indigo-100'}`}>
-                        {isProcessing ? `Applying ${t.name}...` : t.name}
+                        {isProcessing ? `Applying ${t.label}...` : t.label}
                       </span>
                       {state.loadingState === 'idle' && (
                         <button 
-                          onClick={() => actions.toggleQueueTrait(t)}
+                          onClick={() => actions.removeQueueItem(t.id)}
                           className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 transition-all p-1"
                         >
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
@@ -163,9 +183,9 @@ export const SequencerStep: React.FC<SequencerStepProps> = ({ avatar, state, act
         </div>
 
         <TraitSelector 
-            onTraitClick={actions.toggleQueueTrait}
+            onTraitClick={handleTraitClick}
             disabled={state.loadingState !== 'idle'} 
-            selectedTraits={state.queue.map(t => t.id)}
+            selectedTraitIds={state.queue.map(t => t.traitId).filter((id): id is string => !!id)}
         />
       </div>
     </div>

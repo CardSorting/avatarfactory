@@ -6,6 +6,8 @@ export const initialState: AvatarState = {
   selectedAvatarId: null,
   loadingState: 'idle',
   error: null,
+  queue: [],
+  batchProgress: null,
 };
 
 export function avatarReducer(state: AvatarState, action: AvatarAction): AvatarState {
@@ -51,13 +53,58 @@ export function avatarReducer(state: AvatarState, action: AvatarAction): AvatarS
       };
 
     case 'DELETE_ALL':
-      return { ...state, avatars: [], selectedAvatarId: null };
+      return { ...state, avatars: [], selectedAvatarId: null, queue: [] };
 
     case 'DISMISS_ERROR':
       return { ...state, error: null };
 
     case 'LOAD_SUCCESS':
       return { ...state, avatars: action.payload };
+
+    // --- Queue & Batch Logic ---
+
+    case 'ADD_QUEUE_ITEM':
+      return { ...state, queue: [...state.queue, action.payload] };
+
+    case 'REMOVE_QUEUE_ITEM':
+      return { ...state, queue: state.queue.filter(item => item.id !== action.payload) };
+
+    case 'SET_QUEUE':
+      return { ...state, queue: action.payload };
+
+    case 'CLEAR_QUEUE':
+      return { ...state, queue: [] };
+
+    case 'BATCH_START':
+      return { 
+        ...state, 
+        loadingState: 'batching', 
+        error: null,
+        batchProgress: { current: 0, total: action.payload }
+      };
+
+    case 'BATCH_PROGRESS':
+      return {
+        ...state,
+        batchProgress: state.batchProgress 
+          ? { ...state.batchProgress, current: action.payload }
+          : null
+      };
+
+    case 'BATCH_ITEM_SUCCESS':
+      return {
+        ...state,
+        avatars: [action.payload, ...state.avatars],
+        selectedAvatarId: action.payload.id
+      };
+
+    case 'BATCH_COMPLETE':
+      return {
+        ...state,
+        loadingState: 'idle',
+        batchProgress: null,
+        queue: []
+      };
 
     default:
       return state;
