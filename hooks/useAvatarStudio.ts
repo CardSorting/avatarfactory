@@ -56,8 +56,8 @@ export const useAvatarStudio = () => {
         
         dispatch({ type: 'BATCH_PROGRESS', payload: i + 1 });
         
-        // Add a small delay between requests to prevent overwhelming the client/API
-        if (i > 0) await new Promise(r => setTimeout(r, 500));
+        // RATE LIMIT BUFFER: Increased delay to 4s to prevent 429s on larger sets
+        if (i > 0) await new Promise(r => setTimeout(r, 4000));
 
         const imageData = await generateAvatarImage(item.prompt, item.referenceImage);
         const newAvatar: Avatar = {
@@ -176,6 +176,9 @@ export const useAvatarStudio = () => {
             
             // Update progress: "Processing item i+1"
             dispatch({ type: 'BATCH_PROGRESS', payload: i + 1 });
+            
+            // RATE LIMIT BUFFER: Increased delay to 4s to prevent 429s on larger sets
+            if (i > 0) await new Promise(r => setTimeout(r, 4000));
             
             // API Call - Always use sourceImageData
             const newImageData = await editAvatarImage(sourceImageData, item.prompt);
