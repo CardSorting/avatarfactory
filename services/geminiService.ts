@@ -46,10 +46,23 @@ async function withRetry<T>(operation: () => Promise<T>, retries = 3, delay = 20
                              error.message?.includes('Rpc failed');
       const isServerError = error.status && error.status >= 500;
       
-      if (isNetworkError || isServerError) {
-        console.warn(`Gemini API attempt ${i + 1} failed. Retrying in ${delay}ms...`, error.message);
-        await new Promise(resolve => setTimeout(resolve, delay));
-        delay *= 2; // Exponential backoff
+      // Explicitly check for Rate Limiting (429 / RESOURCE_EXHAUSTED)
+      const isRateLimit = error.status === 429 || 
+                          (error.message && (
+                            error.message.includes('429') || 
+                            error.message.includes('RESOURCE_EXHAUSTED') ||
+                            error.message.includes('Too Many Requests')
+                          ));
+      
+      if (isNetworkError || isServerError || isRateLimit) {
+        // If rate limited, use a more aggressive initial delay (minimum 5s)
+        const currentDelay = isRateLimit ? Math.max(delay, 5000) : delay;
+        
+        console.warn(`Gemini API attempt ${i + 1} failed. Retrying in ${currentDelay}ms...`, error.message);
+        await new Promise(resolve => setTimeout(resolve, currentDelay));
+        
+        // Exponential backoff
+        delay *= 2; 
         continue;
       }
       
