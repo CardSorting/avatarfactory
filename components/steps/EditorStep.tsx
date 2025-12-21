@@ -3,7 +3,105 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Avatar, AvatarState, Trait, QueueItem } from '../../types';
 import { Button } from '../Button';
 import { TraitSelector } from '../TraitSelector';
+import { Modal } from '../Modal';
 import { TRAITS } from '../../constants';
+
+const EDIT_JSON_TEMPLATE = `[
+  {
+    "id": "pfp_neon_arcade_runner",
+    "background": {
+      "description": "dark navy gradient with faint pixel glow noise"
+    },
+    "costume_visible_region_only": {
+      "description": "cropped tech-jacket collar with neon piping along neckline and shoulders"
+    },
+    "accessories": {
+      "primary": "neon joystick hair clip near the temple",
+      "secondary": "D-pad ear cuff hugging the ear rim",
+      "micro_details": "LED pixel face stickers under each eye",
+      "material_notes": "chrome polymer, matte nylon, LED acrylic"
+    },
+    "vfx_sfx": {
+      "description": "soft RGB scanline glow washing across the cheeks"
+    },
+    "additional_elements": {
+      "description": "tiny holographic power-up icons floating near the temples"
+    },
+    "facial_expression": {
+      "description": "confident gamer grin, pixel-reflected pupils, electric blush under the eyes"
+    }
+  },
+  {
+    "id": "pfp_crimson_samurai",
+    "background": {
+      "description": "deep crimson fog with falling embers"
+    },
+    "facial_expression": {
+      "description": "stoic focused expression, golden eyes"
+    }
+  }
+]`;
+
+// Helper to convert complex JSON objects into a natural language prompt
+const convertJsonToInstruction = (item: any): string => {
+  // 1. Direct Instruction (Simple Format)
+  if (typeof item.instruction === 'string') return item.instruction;
+  if (typeof item.prompt === 'string') return item.prompt;
+
+  // 2. Smart Parsing for Specific Schema (User Provided Format)
+  const parts: string[] = [];
+  
+  if (item.background?.description) {
+      parts.push(`Change background to ${item.background.description}`);
+  }
+  
+  if (item.costume_visible_region_only?.description) {
+      parts.push(`Wear ${item.costume_visible_region_only.description}`);
+  }
+  
+  if (item.facial_expression?.description) {
+      parts.push(`Expression: ${item.facial_expression.description}`);
+  }
+  
+  if (item.accessories) {
+      const acc = [];
+      if (item.accessories.primary) acc.push(item.accessories.primary);
+      if (item.accessories.secondary) acc.push(item.accessories.secondary);
+      if (item.accessories.micro_details) acc.push(item.accessories.micro_details);
+      
+      if (acc.length > 0) {
+          parts.push(`Add accessories: ${acc.join(', ')}`);
+      }
+      if (item.accessories.material_notes) {
+          parts.push(`Materials: ${item.accessories.material_notes}`);
+      }
+  }
+
+  if (item.vfx_sfx?.description) {
+      parts.push(`Add visual effects: ${item.vfx_sfx.description}`);
+  }
+  
+  if (item.additional_elements?.description) {
+      parts.push(`Details: ${item.additional_elements.description}`);
+  }
+
+  // 3. Fallback: Recursive string collection for unknown schemas
+  if (parts.length === 0) {
+      const collectStrings = (obj: any) => {
+          Object.entries(obj).forEach(([key, val]) => {
+              if (key === 'id') return; // Skip IDs
+              if (typeof val === 'string' && val.length > 0) {
+                  parts.push(val);
+              } else if (typeof val === 'object' && val !== null) {
+                  collectStrings(val);
+              }
+          });
+      };
+      collectStrings(item);
+  }
+
+  return parts.join('. ');
+};
 
 // Internal component for optimized image rendering with double-buffering
 const ImagePreview: React.FC<{ src: string; alt: string; isLoading: boolean; loadingMessage?: string }> = ({ src, alt, isLoading, loadingMessage }) => {
@@ -70,6 +168,51 @@ const ImagePreview: React.FC<{ src: string; alt: string; isLoading: boolean; loa
   );
 };
 
+const BatchFilmstrip: React.FC<{ 
+  avatars: Avatar[]; 
+  selectedId: string; 
+  onSelect: (id: string) => void; 
+}> = ({ avatars, selectedId, onSelect }) => {
+  if (avatars.length === 0) return null;
+
+  return (
+    <div className="mt-4 bg-slate-900/50 p-3 rounded-xl border border-slate-800 backdrop-blur-sm animate-fade-in">
+      <div className="flex items-center justify-between mb-2 px-1">
+        <div className="flex items-center gap-2">
+           <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></div>
+           <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Session Buffer</span>
+        </div>
+        <span className="text-[10px] font-mono text-slate-500 bg-slate-800 px-2 py-0.5 rounded-full border border-slate-700">Latest {avatars.length}</span>
+      </div>
+      <div className="flex gap-2 overflow-x-auto custom-scrollbar pb-2 snap-x">
+        {avatars.map((avatar) => (
+          <button
+            key={avatar.id}
+            onClick={() => onSelect(avatar.id)}
+            className={`
+              relative shrink-0 w-16 h-16 rounded-lg overflow-hidden border transition-all snap-start group
+              ${avatar.id === selectedId 
+                ? 'border-indigo-500 ring-2 ring-indigo-500/30 opacity-100 scale-105 z-10' 
+                : 'border-slate-700 opacity-60 hover:opacity-100 hover:border-slate-500 hover:scale-105'}
+            `}
+          >
+            <img 
+              src={avatar.imageData} 
+              alt={avatar.prompt} 
+              className="w-full h-full object-cover" 
+              loading="lazy"
+            />
+            {/* Active Indicator */}
+            {avatar.id === selectedId && (
+              <div className="absolute inset-0 ring-inset ring-2 ring-indigo-500 rounded-lg"></div>
+            )}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 interface EditorStepProps {
   avatar: Avatar;
   state: AvatarState;
@@ -91,11 +234,20 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
   const [bulkText, setBulkText] = useState('');
   const [isBulkPasteMode, setIsBulkPasteMode] = useState(false);
 
+  // JSON Modal State
+  const [isJsonModalOpen, setIsJsonModalOpen] = useState(false);
+  const [jsonInput, setJsonInput] = useState('');
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const [copyButtonText, setCopyButtonText] = useState('Copy Template');
+
   const [activeTraitId, setActiveTraitId] = useState<string | null>(null);
   const [isRandomizing, setIsRandomizing] = useState(false);
   
   // Ref for auto-scrolling the queue
   const queueEndRef = useRef<HTMLDivElement>(null);
+
+  // Buffer state: Recent 20 avatars for filmstrip
+  const bufferAvatars = state.avatars.slice(0, 20);
 
   // Switch mode automatically if batch is running
   useEffect(() => {
@@ -134,6 +286,52 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
       setBulkText('');
       setIsBulkPasteMode(false); // Switch back to single mode after bulk add
   }, [bulkText, actions]);
+
+  const handleCopyTemplate = () => {
+    navigator.clipboard.writeText(EDIT_JSON_TEMPLATE);
+    setCopyButtonText("Copied! ✓");
+    setTimeout(() => setCopyButtonText("Copy Template"), 2000);
+    if (!jsonInput.trim()) {
+        setJsonInput(EDIT_JSON_TEMPLATE);
+    }
+  };
+
+  const handleBatchJsonSubmit = () => {
+    setJsonError(null);
+    try {
+        const parsed = JSON.parse(jsonInput);
+        if (!Array.isArray(parsed)) {
+            throw new Error("Input must be a JSON array (start with [ and end with ])");
+        }
+        
+        const validItems: QueueItem[] = parsed
+            .map((item: any): QueueItem | null => {
+                // Use smart helper to convert object to string
+                const instruction = convertJsonToInstruction(item);
+                if (!instruction) return null;
+
+                return {
+                    id: crypto.randomUUID(),
+                    type: 'text',
+                    label: item.id || (instruction.length > 30 ? instruction.slice(0, 30) + '...' : instruction),
+                    prompt: instruction,
+                    icon: '⚡'
+                };
+            })
+            .filter((item): item is QueueItem => item !== null);
+        
+        if (validItems.length === 0) {
+            throw new Error("No valid instructions could be parsed from the JSON.");
+        }
+
+        // Append to existing queue
+        actions.setQueue([...state.queue, ...validItems]);
+        setIsJsonModalOpen(false);
+        setJsonInput('');
+    } catch (err: any) {
+        setJsonError(err.message || "Invalid JSON format");
+    }
+  };
 
   const handleTraitClick = useCallback(async (trait: Trait) => {
     if (mode === 'instant') {
@@ -220,6 +418,13 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
               <p className="text-white/90 text-sm font-medium line-clamp-2 drop-shadow-md">{avatar.prompt}</p>
             </div>
           </div>
+
+          {/* New Image Buffer Filmstrip */}
+          <BatchFilmstrip 
+            avatars={bufferAvatars}
+            selectedId={avatar.id}
+            onSelect={actions.selectAvatar}
+          />
           
           {/* Instant Mode Manual Input */}
           {mode === 'instant' && (
@@ -290,22 +495,25 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
 
         {/* Sequence Queue UI (Only in Batch Mode) */}
         {mode === 'batch' && (
-           <div className={`mb-8 p-5 rounded-xl border transition-all animate-scale-in flex flex-col gap-4 ${state.queue.length > 0 ? 'bg-indigo-900/10 border-indigo-500/30' : 'bg-slate-800/30 border-slate-700/30 border-dashed'}`}>
+           <div className={`mb-8 p-5 rounded-xl border border-dashed transition-all animate-scale-in flex flex-col gap-4 
+             ${state.queue.length > 0 ? 'bg-slate-950 border-indigo-500/30' : 'bg-slate-800/30 border-slate-700/30'}
+           `}>
              
              {/* HEADER AND CLEAR BUTTON */}
-             <div className="flex items-center justify-between border-b border-slate-700/30 pb-2">
+             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                <div className="flex items-center gap-2">
-                   <span className="text-xs font-bold text-indigo-300 uppercase tracking-wider">Variations Queue</span>
-                   <span className="bg-indigo-500/20 text-indigo-300 text-[10px] px-1.5 py-0.5 rounded-full font-mono">{state.queue.length}</span>
+                   <div className="h-2 w-2 rounded-full bg-indigo-500 animate-pulse"></div>
+                   <span className="text-xs font-bold text-slate-300 uppercase tracking-wider">Staging Area</span>
+                   <span className="bg-slate-800 text-slate-400 text-[10px] px-2 py-0.5 rounded-full font-mono border border-slate-700">{state.queue.length} Pending</span>
                </div>
                {state.queue.length > 0 && !isBatching && (
-                   <button onClick={actions.clearQueue} className="text-xs text-red-400 hover:text-red-300 transition-colors">Clear All</button>
+                   <button onClick={actions.clearQueue} className="text-xs text-red-400 hover:text-red-300 transition-colors opacity-70 hover:opacity-100">Clear All</button>
                )}
              </div>
 
              {/* GLOBAL PROGRESS BAR */}
              {isBatching && state.batchProgress && (
-               <div className="w-full space-y-1.5 bg-slate-900/50 p-3 rounded-lg border border-indigo-500/20 shadow-inner">
+               <div className="w-full space-y-1.5 bg-slate-900 p-3 rounded-lg border border-indigo-500/20 shadow-inner">
                  <div className="flex justify-between text-[10px] uppercase font-bold text-indigo-300 tracking-wider">
                     <span>Batch Progress</span>
                     <span>{Math.round((state.batchProgress.current / state.batchProgress.total) * 100)}%</span>
@@ -326,105 +534,108 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
              
              {/* QUEUE LIST */}
              {state.queue.length === 0 ? (
-               <div className="text-center py-6 text-slate-500 text-sm">
-                 <span className="block mb-2 text-2xl opacity-50 grayscale">🎨</span>
-                 Queue edits to generate separate variations.<br/>
-                 <span className="text-xs opacity-70">Each item creates a new image from the original.</span>
+               <div className="text-center py-8 text-slate-500 text-sm flex flex-col items-center">
+                 <div className="w-12 h-12 bg-slate-900 rounded-full flex items-center justify-center mb-3 border border-slate-800">
+                    <span className="text-xl opacity-50">🎨</span>
+                 </div>
+                 <p className="font-medium text-slate-400">Variations Queue Empty</p>
+                 <span className="text-xs opacity-60 mt-1 max-w-[200px]">Add traits or custom instructions below to build a batch job.</span>
                </div>
              ) : (
-               <div className="grid grid-cols-1 gap-2 relative max-h-[300px] overflow-y-auto custom-scrollbar pr-1">
-                   {state.queue.map((item, idx) => {
-                     const currentStep = state.batchProgress?.current || 0;
-                     const hasError = !!state.error;
+               <div className="relative pl-4">
+                   {/* Vertical Connector Line for Branching */}
+                   <div className="absolute left-0 top-2 bottom-2 w-0.5 bg-indigo-900/50 rounded-full"></div>
+                   
+                   <div className="grid grid-cols-1 gap-2 relative max-h-[300px] overflow-y-auto custom-scrollbar pr-1">
+                       {state.queue.map((item, idx) => {
+                         const currentStep = state.batchProgress?.current || 0;
+                         const hasError = !!state.error;
 
-                     // Determine Status
-                     let status: 'pending' | 'processing' | 'success' | 'failure' = 'pending';
-                     if (state.batchProgress) {
-                        if (idx + 1 < currentStep) status = 'success';
-                        else if (idx + 1 === currentStep) {
-                            status = hasError ? 'failure' : 'processing';
-                        }
-                     }
+                         // Determine Status
+                         let status: 'pending' | 'processing' | 'success' | 'failure' = 'pending';
+                         if (state.batchProgress) {
+                            if (idx + 1 < currentStep) status = 'success';
+                            else if (idx + 1 === currentStep) {
+                                status = hasError ? 'failure' : 'processing';
+                            }
+                         }
 
-                     return (
-                       <div 
-                         key={item.id} 
-                         className={`flex items-center gap-3 bg-slate-900 text-slate-300 text-sm p-3 rounded-lg border shadow-sm animate-pop-in group transition-all duration-300 relative overflow-hidden
-                           ${status === 'processing' ? 'border-indigo-500 ring-1 ring-indigo-500/50 bg-indigo-900/40 shadow-[0_0_15px_rgba(99,102,241,0.2)]' : ''}
-                           ${status === 'success' ? 'border-emerald-700 bg-emerald-900/10 opacity-75' : ''}
-                           ${status === 'failure' ? 'border-red-500 bg-red-900/20' : ''}
-                           ${status === 'pending' ? 'border-slate-700' : ''}
-                         `}
-                       >
-                         {/* Animated background bar for processing state */}
-                         {status === 'processing' && (
-                            <div className="absolute bottom-0 left-0 h-0.5 bg-indigo-500 animate-[load_2s_ease-in-out_infinite] w-full"></div>
-                         )}
+                         return (
+                           <div key={item.id} className="relative group">
+                             {/* Connector Branch */}
+                             <div className="absolute -left-4 top-1/2 w-4 h-0.5 bg-indigo-900/50 -translate-y-1/2"></div>
+                             
+                             <div 
+                               className={`flex items-center gap-3 bg-slate-900 text-slate-300 text-sm p-3 rounded-lg border shadow-sm animate-pop-in transition-all duration-300 overflow-hidden
+                                 ${status === 'processing' ? 'border-indigo-500 ring-1 ring-indigo-500/50 bg-indigo-950/80 shadow-indigo-900/20' : ''}
+                                 ${status === 'success' ? 'border-emerald-800 bg-emerald-950/30 opacity-75 grayscale-[0.3]' : ''}
+                                 ${status === 'failure' ? 'border-red-500 bg-red-900/20' : ''}
+                                 ${status === 'pending' ? 'border-slate-800 hover:border-slate-600' : ''}
+                               `}
+                             >
+                               {/* Status Indicator */}
+                               <span className={`flex items-center justify-center w-6 h-6 rounded-full text-xs font-mono border z-10 shrink-0 transition-all duration-300
+                                   ${status === 'processing' ? 'bg-indigo-600 border-indigo-500 text-white scale-110 shadow-lg shadow-indigo-500/50' : ''}
+                                   ${status === 'success' ? 'bg-emerald-600 border-emerald-500 text-white' : ''}
+                                   ${status === 'failure' ? 'bg-red-600 border-red-500 text-white' : ''}
+                                   ${status === 'pending' ? 'bg-slate-800 border-slate-700 text-slate-500' : ''}
+                                 `}>
+                                   {status === 'processing' ? (
+                                     <svg className="animate-spin h-3.5 w-3.5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                     </svg>
+                                   ) : status === 'success' ? (
+                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" /></svg>
+                                   ) : status === 'failure' ? (
+                                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" /></svg>
+                                   ) : (
+                                      idx + 1
+                                   )}
+                               </span>
 
-                         {/* Status Indicator */}
-                         <span className={`flex items-center justify-center w-6 h-6 rounded-full text-xs font-mono border z-10 shrink-0 transition-all duration-300
-                             ${status === 'processing' ? 'bg-indigo-600 border-indigo-500 text-white scale-110 shadow-lg shadow-indigo-500/50' : ''}
-                             ${status === 'success' ? 'bg-emerald-600 border-emerald-500 text-white' : ''}
-                             ${status === 'failure' ? 'bg-red-600 border-red-500 text-white' : ''}
-                             ${status === 'pending' ? 'bg-slate-800 border-slate-700 text-slate-500' : ''}
-                           `}>
-                             {status === 'processing' ? (
-                               <svg className="animate-spin h-3.5 w-3.5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                               </svg>
-                             ) : status === 'success' ? (
-                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" /></svg>
-                             ) : status === 'failure' ? (
-                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" /></svg>
-                             ) : (
-                                idx + 1
-                             )}
-                         </span>
+                               {/* Icon / Content */}
+                               <span className="text-xl w-8 text-center">{item.icon}</span>
+                               <div className="flex-1 min-w-0">
+                                 <p className={`font-medium truncate transition-colors text-xs uppercase tracking-wide
+                                   ${status === 'processing' ? 'text-indigo-300' : 'text-slate-400'}
+                                 `}>
+                                   Variation {idx + 1}
+                                 </p>
+                                 <p className={`text-sm truncate ${status === 'processing' ? 'text-white' : 'text-slate-200'}`}>
+                                    {item.label}
+                                 </p>
+                                 
+                                 {status === 'processing' && <p className="text-[10px] text-indigo-400 animate-pulse mt-0.5">Processing...</p>}
+                               </div>
 
-                         {/* Icon / Content */}
-                         <span className="text-xl w-8 text-center">{item.icon}</span>
-                         <div className="flex-1 min-w-0">
-                           <p className={`font-medium truncate transition-colors
-                             ${status === 'processing' ? 'text-indigo-300 font-bold' : ''}
-                             ${status === 'success' ? 'text-emerald-400' : ''}
-                             ${status === 'failure' ? 'text-red-400' : 'text-slate-200'}
-                           `}>
-                             {item.label}
-                           </p>
-                           {item.type === 'text' && (
-                             <p className="text-[10px] text-slate-500 truncate">{item.prompt}</p>
-                           )}
-                           {status === 'processing' && <p className="text-[10px] text-indigo-400 animate-pulse font-semibold">Generating variation...</p>}
-                           {status === 'failure' && <p className="text-[10px] text-red-400">Failed to generate</p>}
-                           {status === 'success' && <p className="text-[10px] text-emerald-500/70">Complete</p>}
-                         </div>
-
-                         {/* Actions (Only visible when pending) */}
-                         {!isBatching && (
-                           <button 
-                             onClick={() => actions.removeQueueItem(item.id)}
-                             className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 transition-all p-2 rounded-lg hover:bg-slate-800"
-                             title="Remove step"
-                           >
-                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-                           </button>
-                         )}
-                       </div>
-                     );
-                   })}
-                   <div ref={queueEndRef} />
+                               {/* Actions (Only visible when pending) */}
+                               {!isBatching && (
+                                 <button 
+                                   onClick={() => actions.removeQueueItem(item.id)}
+                                   className="text-slate-600 hover:text-red-400 transition-all p-2 rounded-lg hover:bg-slate-800"
+                                   title="Remove variation"
+                                 >
+                                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                                 </button>
+                               )}
+                             </div>
+                           </div>
+                         );
+                       })}
+                       <div ref={queueEndRef} />
+                   </div>
                </div>
              )}
 
              <Button 
                onClick={actions.runBatch}
-               className="w-full"
+               className="w-full mt-2 py-3 text-sm font-bold shadow-lg shadow-indigo-900/20"
                isLoading={isBatching}
                disabled={state.queue.length === 0}
                variant="primary"
              >
-               {isBatching ? 'Forging Variations...' : `Create ${state.queue.length} Variations`}
+               {isBatching ? 'Processing Batch...' : `Launch Batch (${state.queue.length} Variations)`}
              </Button>
            </div>
         )}
@@ -524,12 +735,19 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
                                         <p className="text-[10px] text-slate-500 text-center mb-4">
                                             Press <span className="font-mono bg-slate-800 px-1 rounded text-slate-400">Enter</span> to add. Each item creates a unique variation.
                                         </p>
-                                        <div className="text-center pt-2 border-t border-slate-700/50">
+                                        <div className="flex items-center justify-center gap-6 pt-2 border-t border-slate-700/50">
                                             <button 
                                                 onClick={() => setIsBulkPasteMode(true)}
-                                                className="text-xs text-indigo-400 hover:text-indigo-300 underline flex items-center justify-center gap-1 mx-auto transition-colors"
+                                                className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition-colors group"
                                             >
-                                                <span>📋</span> Have a list? Switch to bulk paste
+                                                <span className="opacity-50 group-hover:opacity-100">📋</span> Paste Text List
+                                            </button>
+                                            <div className="w-px h-3 bg-slate-700"></div>
+                                            <button 
+                                                onClick={() => setIsJsonModalOpen(true)}
+                                                className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition-colors group"
+                                            >
+                                                <span className="opacity-50 group-hover:opacity-100">{}</span> Import JSON
                                             </button>
                                         </div>
                                     </>
@@ -546,6 +764,45 @@ export const EditorStep: React.FC<EditorStepProps> = ({ avatar, state, actions }
             </div>
         </div>
       </div>
+
+      {/* JSON Batch Modal */}
+      <Modal isOpen={isJsonModalOpen} onClose={() => setIsJsonModalOpen(false)} title="Import Variations from JSON">
+         <div className="p-6 space-y-4">
+            <p className="text-sm text-slate-300">
+                Paste a JSON array of objects to add multiple variations to your queue. You can use standard instructions or detailed schema objects.
+            </p>
+
+            <div className="relative">
+                <textarea
+                    value={jsonInput}
+                    onChange={(e) => setJsonInput(e.target.value)}
+                    placeholder={EDIT_JSON_TEMPLATE}
+                    className="w-full h-64 bg-slate-950 border border-slate-700 rounded-lg p-4 font-mono text-xs text-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none resize-none custom-scrollbar"
+                />
+                 <button 
+                    onClick={handleCopyTemplate}
+                    className="absolute top-2 right-2 text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded border border-slate-600 transition-colors"
+                >
+                    {copyButtonText}
+                </button>
+            </div>
+
+            {jsonError && (
+                <div className="p-3 bg-red-900/30 border border-red-500/30 rounded-lg text-red-200 text-xs flex items-center gap-2">
+                    <span>⚠️</span> {jsonError}
+                </div>
+            )}
+
+            <div className="flex gap-3 justify-end pt-2">
+                <Button variant="secondary" onClick={() => setIsJsonModalOpen(false)}>
+                    Cancel
+                </Button>
+                <Button variant="primary" onClick={handleBatchJsonSubmit} disabled={!jsonInput.trim()}>
+                    Add to Queue
+                </Button>
+            </div>
+         </div>
+      </Modal>
     </div>
   );
 };

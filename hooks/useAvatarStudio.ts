@@ -45,6 +45,38 @@ export const useAvatarStudio = () => {
     }
   }, []);
 
+  const generateBatch = useCallback(async (items: { prompt: string; referenceImage?: string }[]) => {
+    if (!items || items.length === 0) return;
+    dispatch({ type: 'BATCH_START', payload: items.length });
+
+    try {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!item.prompt) continue;
+        
+        dispatch({ type: 'BATCH_PROGRESS', payload: i + 1 });
+        
+        // Add a small delay between requests to prevent overwhelming the client/API
+        if (i > 0) await new Promise(r => setTimeout(r, 500));
+
+        const imageData = await generateAvatarImage(item.prompt, item.referenceImage);
+        const newAvatar: Avatar = {
+          id: crypto.randomUUID(),
+          imageData,
+          prompt: item.prompt,
+          createdAt: Date.now(),
+        };
+        
+        await avatarStorage.saveAvatar(newAvatar);
+        dispatch({ type: 'BATCH_ITEM_SUCCESS', payload: newAvatar });
+      }
+      dispatch({ type: 'BATCH_COMPLETE' });
+    } catch (error: any) {
+      console.error("Batch generation failed:", error);
+      dispatch({ type: 'GENERATE_FAILURE', payload: error.message || 'Batch generation failed' });
+    }
+  }, []);
+
   const edit = useCallback(async (instruction: string) => {
     if (!selectedAvatar || !instruction.trim()) return;
     dispatch({ type: 'EDIT_START' });
@@ -177,6 +209,7 @@ export const useAvatarStudio = () => {
     selectedAvatar,
     actions: {
       generate,
+      generateBatch,
       edit,
       selectAvatar,
       deleteAvatar,

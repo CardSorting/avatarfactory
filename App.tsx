@@ -18,6 +18,7 @@ const App: React.FC = () => {
     // Detect if a NEW avatar has been selected (due to generation or selection)
     if (state.selectedAvatarId && state.selectedAvatarId !== prevAvatarIdRef.current) {
         // If we are on Step 1 (Ideation), move to Step 2 (Collection) after generation
+        // This works for batch too, as soon as the first item is done, it switches to view the results
         if (currentStep === 1) {
             setCurrentStep(2);
         }
@@ -76,7 +77,8 @@ const App: React.FC = () => {
             {currentStep === 1 && (
                 <IdeationStep 
                     onGenerate={actions.generate}
-                    isGenerating={state.loadingState === 'generating'}
+                    onBatchGenerate={actions.generateBatch}
+                    isGenerating={state.loadingState === 'generating' || state.loadingState === 'batching'}
                 />
             )}
 
